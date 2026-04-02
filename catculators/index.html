@@ -1,0 +1,353 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="UTF-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1.0">
+  <title>catculators 😸🎉</title>
+  <style>
+    *, *::before, *::after { box-sizing: border-box; margin: 0; padding: 0; }
+
+    body {
+      background: #111;
+      color: #ccc;
+      font-family: monospace;
+      min-height: 100vh;
+      display: flex;
+      align-items: center;
+      justify-content: center;
+    }
+
+    .widget {
+      width: min(680px, 100vw - 80px);
+      padding: 48px 0;
+      user-select: none;
+    }
+
+    .timeline {
+      position: relative;
+      height: 120px;
+      cursor: grab;
+      touch-action: none;
+    }
+
+    .timeline.dragging { cursor: grabbing; }
+
+    .track {
+      position: absolute;
+      bottom: 36px;
+      left: 0;
+      right: 0;
+      height: 3px;
+      background: #333;
+      border-radius: 2px;
+    }
+
+    .hour-ticks {
+      position: absolute;
+      bottom: 0;
+      left: 0;
+      right: 0;
+    }
+
+    .tick {
+      position: absolute;
+      transform: translateX(-50%);
+      display: flex;
+      flex-direction: column;
+      align-items: center;
+      gap: 2px;
+    }
+
+    .tick-line { width: 1px; background: #333; }
+    .tick-line.major { height: 10px; background: #444; }
+    .tick-line.minor { height: 5px; }
+
+    .tick-label {
+      font-size: 10px;
+      color: #555;
+      white-space: nowrap;
+    }
+
+    .marker {
+      position: absolute;
+      bottom: 20px;
+      transform: translateX(-50%);
+      display: flex;
+      flex-direction: column;
+      align-items: center;
+      pointer-events: none;
+    }
+
+    .marker-label {
+      font-size: 12px;
+      font-weight: bold;
+      margin-bottom: 4px;
+      padding: 2px 5px;
+      border-radius: 3px;
+      background: #111;
+      white-space: nowrap;
+    }
+
+    .marker-line {
+      width: 2px;
+      height: 56px;
+      border-radius: 1px;
+    }
+
+    .marker-dot {
+      width: 10px;
+      height: 10px;
+      border-radius: 50%;
+      border: 2px solid #111;
+      margin-top: -1px;
+    }
+
+    .interval-slider {
+      position: relative;
+      height: 56px;
+      margin-top: 40px;
+      cursor: grab;
+      touch-action: none;
+    }
+
+    .interval-slider.dragging { cursor: grabbing; }
+
+    .interval-track {
+      position: absolute;
+      bottom: 20px;
+      left: 0;
+      right: 0;
+      height: 3px;
+      background: #333;
+      border-radius: 2px;
+    }
+
+    .interval-ticks {
+      position: absolute;
+      bottom: 0;
+      left: 0;
+      right: 0;
+    }
+
+    .interval-handle {
+      position: absolute;
+      bottom: 14px;
+      transform: translateX(-50%);
+      display: flex;
+      flex-direction: column;
+      align-items: center;
+      gap: 3px;
+      pointer-events: none;
+    }
+
+    .interval-label {
+      font-size: 11px;
+      font-weight: bold;
+      color: #ccc;
+    }
+
+    .interval-pip {
+      width: 14px;
+      height: 14px;
+      border-radius: 50%;
+      background: #888;
+      border: 2px solid #111;
+    }
+  </style>
+</head>
+<body>
+  <div class="widget">
+    <div class="timeline" id="timeline">
+      <div class="track"></div>
+      <div class="hour-ticks" id="hourTicks"></div>
+    </div>
+    <div class="interval-slider" id="intervalSlider">
+      <div class="interval-track"></div>
+      <div class="interval-ticks" id="intervalTicks"></div>
+      <div class="interval-handle" id="intervalHandle">
+        <div class="interval-label" id="intervalLabel">5h</div>
+        <div class="interval-pip"></div>
+      </div>
+    </div>
+  </div>
+
+  <script>
+    const COLORS = ['#e06c75', '#e5c07b', '#98c379', '#61afef', '#c678dd', '#56b6c2', '#d19a66', '#abb2bf'];
+    const HOURS = 24;
+    const MIN_INTERVAL = 1;
+    const MAX_INTERVAL = 12;
+
+    const timeline     = document.getElementById('timeline');
+    const hourTicks    = document.getElementById('hourTicks');
+    const intervalSlider = document.getElementById('intervalSlider');
+    const intervalTicks  = document.getElementById('intervalTicks');
+    const intervalHandle = document.getElementById('intervalHandle');
+    const intervalLabel  = document.getElementById('intervalLabel');
+
+    let anchorHours   = 0;
+    let intervalHours = 5;
+    let markerEls     = [];
+
+    function getCount() {
+      return Math.max(2, Math.round(HOURS / intervalHours));
+    }
+
+    function getPositions() {
+      return Array.from({length: getCount()}, (_, i) =>
+        ((anchorHours + intervalHours * i) % HOURS + HOURS) % HOURS
+      );
+    }
+
+    function formatTime(hours) {
+      const totalMinutes = Math.round(hours * 60);
+      const h = Math.floor(totalMinutes / 60) % 24;
+      const m = totalMinutes % 60;
+      const ampm = h < 12 ? 'am' : 'pm';
+      const h12 = h % 12 === 0 ? 12 : h % 12;
+      return `${h12}:${String(m).padStart(2, '0')}${ampm}`;
+    }
+
+    function hourLabel(h) {
+      if (h === 0 || h === 24) return '12a';
+      if (h === 12) return '12p';
+      return h < 12 ? `${h}a` : `${h - 12}p`;
+    }
+
+    function hoursToPercent(h)    {
+      return (h / HOURS) * 100;
+    }
+
+    function intervalToPercent(h) {
+      return (h - MIN_INTERVAL) / (MAX_INTERVAL - MIN_INTERVAL) * 100;
+    }
+
+    function buildHourTicks() {
+      for (let h = 0; h <= HOURS; h++) {
+        const tick = document.createElement('div');
+        tick.className = 'tick';
+        tick.style.left = hoursToPercent(h) + '%';
+        const isMajor = h % 3 === 0;
+        const line = document.createElement('div');
+        line.className = 'tick-line ' + (isMajor ? 'major' : 'minor');
+        tick.appendChild(line);
+        if (isMajor) {
+          const label = document.createElement('div');
+          label.className = 'tick-label';
+          label.textContent = hourLabel(h);
+          tick.appendChild(label);
+        }
+        hourTicks.appendChild(tick);
+      }
+    }
+
+    function buildIntervalTicks() {
+      for (let h = MIN_INTERVAL; h <= MAX_INTERVAL; h++) {
+        const tick = document.createElement('div');
+        tick.className = 'tick';
+        tick.style.left = intervalToPercent(h) + '%';
+        const line = document.createElement('div');
+        line.className = 'tick-line major';
+        tick.appendChild(line);
+        const label = document.createElement('div');
+        label.className = 'tick-label';
+        label.textContent = h + 'h';
+        tick.appendChild(label);
+        intervalTicks.appendChild(tick);
+      }
+    }
+
+    function syncMarkers() {
+      const positions = getPositions();
+      while (markerEls.length > positions.length) markerEls.pop().el.remove();
+      while (markerEls.length < positions.length) {
+        const i = markerEls.length;
+        const color = COLORS[i % COLORS.length];
+        const el = document.createElement('div');
+        el.className = 'marker';
+
+        const labelEl = document.createElement('div');
+        labelEl.className = 'marker-label';
+        labelEl.style.color = color;
+
+        const line = document.createElement('div');
+        line.className = 'marker-line';
+        line.style.background = color;
+
+        const dot = document.createElement('div');
+        dot.className = 'marker-dot';
+        dot.style.background = color;
+
+        el.appendChild(labelEl);
+        el.appendChild(line);
+        el.appendChild(dot);
+        timeline.appendChild(el);
+        markerEls.push({ el, label: labelEl });
+      }
+      positions.forEach((hours, i) => {
+        markerEls[i].el.style.left = hoursToPercent(hours) + '%';
+        markerEls[i].label.textContent = formatTime(hours);
+      });
+    }
+
+    function syncIntervalHandle() {
+      intervalHandle.style.left = intervalToPercent(intervalHours) + '%';
+      intervalLabel.textContent = intervalHours + 'h';
+    }
+
+    function attachDrag(el, onStart, onMove) {
+      el.addEventListener('mousedown', e => {
+        e.preventDefault();
+        el.classList.add('dragging');
+        onStart();
+        const startX = e.clientX;
+        const onMouseMove = e => onMove(e.clientX - startX);
+        const onMouseUp = () => {
+          el.classList.remove('dragging');
+          window.removeEventListener('mousemove', onMouseMove);
+          window.removeEventListener('mouseup', onMouseUp);
+        };
+        window.addEventListener('mousemove', onMouseMove);
+        window.addEventListener('mouseup', onMouseUp);
+      });
+
+      el.addEventListener('touchstart', e => {
+        e.preventDefault();
+        onStart();
+        const startX = e.touches[0].clientX;
+        const onTouchMove = e => onMove(e.touches[0].clientX - startX);
+        const onTouchEnd = () => {
+          window.removeEventListener('touchmove', onTouchMove);
+          window.removeEventListener('touchend', onTouchEnd);
+        };
+        window.addEventListener('touchmove', onTouchMove, { passive: false });
+        window.addEventListener('touchend', onTouchEnd);
+      }, { passive: false });
+    }
+
+    let startAnchor;
+    attachDrag(timeline,
+      () => { startAnchor = anchorHours; },
+      dx => {
+        anchorHours = ((startAnchor + (dx / timeline.offsetWidth) * HOURS) % HOURS + HOURS) % HOURS;
+        syncMarkers();
+      }
+    );
+
+    let startInterval;
+    attachDrag(intervalSlider,
+      () => { startInterval = intervalHours; },
+      dx => {
+        const delta = (dx / intervalSlider.offsetWidth) * (MAX_INTERVAL - MIN_INTERVAL);
+        intervalHours = Math.max(MIN_INTERVAL, Math.min(MAX_INTERVAL, Math.round(startInterval + delta)));
+        syncMarkers();
+        syncIntervalHandle();
+      }
+    );
+
+    buildHourTicks();
+    buildIntervalTicks();
+    syncMarkers();
+    syncIntervalHandle();
+  </script>
+</body>
+</html>
